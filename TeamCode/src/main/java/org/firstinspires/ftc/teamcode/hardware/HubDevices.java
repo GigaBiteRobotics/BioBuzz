@@ -55,6 +55,27 @@ public class HubDevices {
 	}
 
 	/**
+	 * If {@code name} is one of the generated names ({@link #encoderName} or {@link #imuName}),
+	 * build and register that device. Other names are left alone, so they resolve from the
+	 * Driver Station configuration as usual. Lets code that only takes a hardware map name,
+	 * like Pedro's tuners, use these devices.
+	 */
+	public static void registerByName(HardwareMap hardwareMap, String name) {
+		for (Hub hub : Hub.values()) {
+			if (name.equals(imuName(hub))) {
+				getImu(hardwareMap, hub);
+				return;
+			}
+			for (int port = 0; port <= 3; port++) {
+				if (name.equals(encoderName(hub, port))) {
+					registerEncoder(hardwareMap, hub, port);
+					return;
+				}
+			}
+		}
+	}
+
+	/**
 	 * Register the encoder on a motor port (0-3) and return the name it was registered under.
 	 * The port may also drive a motor; reading its encoder doesn't affect that.
 	 */

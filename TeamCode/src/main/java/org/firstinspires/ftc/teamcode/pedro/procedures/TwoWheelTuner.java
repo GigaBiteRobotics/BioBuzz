@@ -9,6 +9,10 @@ import com.pedropathing.tuning.autotune.Inputs;
 import com.pedropathing.tuning.autotune.Procedure;
 import com.pedropathing.tuning.autotune.TuningOpMode;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.robotcore.hardware.HardwareMap;
+
+import org.firstinspires.ftc.teamcode.hardware.HubDevices;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 import java.util.List;
 
@@ -21,15 +25,15 @@ public class TwoWheelTuner extends Procedure {
     @Override
     public void run() throws InterruptedException {
         Inputs setup = inputs("Setup", "Set encoder, IMU, and Control Hub orientation");
-        Inputs.Field<String> forwardPodName = setup.s("Forward Encoder Motor Name").withDefault("lf");
-        Inputs.Field<String> strafePodName = setup.s("Strafe Encoder Motor Name").withDefault("rr");
-        Inputs.Field<String> imuName = setup.s("IMU HardwareMap Name").withDefault("imu");
+        Inputs.Field<String> forwardPodName = setup.s("Forward Encoder Motor Name").withDefault(Constants.localizerConfig.xPodName.get());
+        Inputs.Field<String> strafePodName = setup.s("Strafe Encoder Motor Name").withDefault(Constants.localizerConfig.yPodName.get());
+        Inputs.Field<String> imuName = setup.s("IMU HardwareMap Name").withDefault(Constants.localizerConfig.imuName.get());
         Inputs.Field<RevHubOrientationOnRobot.LogoFacingDirection> logoDirection =
                 setup.e("Logo Facing Direction", RevHubOrientationOnRobot.LogoFacingDirection.class)
                         .withDefault(RevHubOrientationOnRobot.LogoFacingDirection.UP);
         Inputs.Field<RevHubOrientationOnRobot.UsbFacingDirection> usbDirection =
                 setup.e("USB Facing Direction", RevHubOrientationOnRobot.UsbFacingDirection.class)
-                        .withDefault(RevHubOrientationOnRobot.UsbFacingDirection.BACKWARD);
+                        .withDefault(RevHubOrientationOnRobot.UsbFacingDirection.FORWARD);
         awaitInputs(setup);
 
         Inputs resolution = inputs("Encoder Resolution Identification", "Set the exact distance you will push the robot in inches");
@@ -106,12 +110,33 @@ public class TwoWheelTuner extends Procedure {
                         "    c.yPodDirection.set(" +
                         (strafePodReversed ? "Encoder.REVERSE" : "Encoder.FORWARD") +
                         ");\n" +
-                        "    c.imu.set(new RevHubIMU(new RevHubOrientationOnRobot(\n" +
+                        "    c.imu.set(new " + imuConstructor(values.imuName) + "new RevHubOrientationOnRobot(\n" +
                         "            RevHubOrientationOnRobot.LogoFacingDirection." + values.logoDirection.name() + ",\n" +
                         "            RevHubOrientationOnRobot.UsbFacingDirection." + values.usbDirection.name() + "\n" +
                         "    )));\n" +
                         "});"
         );
+    }
+
+    /**
+     * Register any {@link HubDevices} names the user entered (e.g. CONTROL_encoder0, CONTROL_imu),
+     * so pods and IMUs that aren't in the Driver Station configuration can still be found.
+     */
+    static TwoWheelLocalizer localizer(HardwareMap hardwareMap, TwoWheelConfig config) {
+        HubDevices.registerByName(hardwareMap, config.xPodName.get());
+        HubDevices.registerByName(hardwareMap, config.yPodName.get());
+        HubDevices.registerByName(hardwareMap, config.imuName.get());
+        return new TwoWheelLocalizer(hardwareMap, config);
+    }
+
+    /** The start of the generated IMU constructor: HubIMU for a hub's embedded IMU, RevHubIMU otherwise. */
+    private static String imuConstructor(String imuName) {
+        for (HubDevices.Hub hub : HubDevices.Hub.values()) {
+            if (imuName.equals(HubDevices.imuName(hub))) {
+                return "HubIMU(HubDevices.Hub." + hub.name() + ", ";
+            }
+        }
+        return "RevHubIMU(";
     }
 
     static TwoWheelConfig config(
@@ -188,7 +213,7 @@ class TwoWheelForwardResolution extends TuningOpMode<Double> {
                 0.0
         );
 
-        TwoWheelLocalizer localizer = new TwoWheelLocalizer(hardwareMap, config);
+        TwoWheelLocalizer localizer = TwoWheelTuner.localizer(hardwareMap, config);
         localizer.setPose(new Pose(0, 0));
         Pose position = null;
 
@@ -235,7 +260,7 @@ class TwoWheelStrafeResolution extends TuningOpMode<Double> {
                 0.0
         );
 
-        TwoWheelLocalizer localizer = new TwoWheelLocalizer(hardwareMap, config);
+        TwoWheelLocalizer localizer = TwoWheelTuner.localizer(hardwareMap, config);
         localizer.setPose(new Pose(0, 0));
         Pose position = null;
 
@@ -282,7 +307,7 @@ class TwoWheelForwardDirection extends TuningOpMode<Boolean> {
                 0.0
         );
 
-        TwoWheelLocalizer localizer = new TwoWheelLocalizer(hardwareMap, config);
+        TwoWheelLocalizer localizer = TwoWheelTuner.localizer(hardwareMap, config);
         localizer.setPose(new Pose(0, 0));
 
         waitForStart();
@@ -324,7 +349,7 @@ class TwoWheelStrafeDirection extends TuningOpMode<Boolean> {
                 0.0
         );
 
-        TwoWheelLocalizer localizer = new TwoWheelLocalizer(hardwareMap, config);
+        TwoWheelLocalizer localizer = TwoWheelTuner.localizer(hardwareMap, config);
         localizer.setPose(new Pose(0, 0));
 
         waitForStart();
@@ -377,7 +402,7 @@ class TwoWheelOffsets extends TuningOpMode<List<Double>> {
                 0.0
         );
 
-        TwoWheelLocalizer localizer = new TwoWheelLocalizer(hardwareMap, config);
+        TwoWheelLocalizer localizer = TwoWheelTuner.localizer(hardwareMap, config);
         localizer.setPose(Pose.zero());
         localizer.update();
 

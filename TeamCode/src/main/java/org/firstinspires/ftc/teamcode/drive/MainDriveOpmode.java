@@ -6,6 +6,7 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.MainDriveThreads.DriveThread;
 import org.firstinspires.ftc.teamcode.contants.MDOConstants;
@@ -35,12 +36,21 @@ public class MainDriveOpmode extends OpMode {
     }
     IntakeStateList intakeState = IntakeStateList.STOP;
     enum IntakeBlockerStateList {
-        DOWN,
-        UP
+        IN,
+        OUT,
+        STOP
     }
-    IntakeBlockerStateList intakeBlockerState = IntakeBlockerStateList.DOWN;
-    CustomMotorController intakeMotor, launcherMotor;
-    CustomServoController blockerServo;
+    enum PollenPickerStateList {
+        UP,
+        DOWN,
+        BLOCK
+    }
+    PollenPickerStateList pollenPickerState = PollenPickerStateList.UP;
+    IntakeBlockerStateList intakeBlockerState = IntakeBlockerStateList.STOP;
+    CustomMotorController intakeMotor, launcherMotor, blockerMotor;
+    // goBILDA RGB indicator light: driven like a servo, position picks the color (0 = off)
+    Servo ledIndicator0;
+    CustomServoController pollenPickerServo;
     boolean launcherState = false;
 
 
@@ -61,10 +71,18 @@ public class MainDriveOpmode extends OpMode {
                 intakeState == IntakeStateList.IN ? IntakeStateList.STOP : IntakeStateList.IN);
         gp2handler.onPress("intakeOut", gp -> gp.left_bumper, () -> intakeState =
                 intakeState == IntakeStateList.OUT ? IntakeStateList.STOP : IntakeStateList.OUT);
-        gp2handler.onPress("blockerToggle", gp -> gp.b, () -> intakeBlockerState =
-                intakeBlockerState == IntakeBlockerStateList.UP ? IntakeBlockerStateList.DOWN : IntakeBlockerStateList.UP);
+        // Blocker: the first B press (from STOP) latches OUT. After that, holding B runs IN and
+        // releasing it goes back to OUT. dpad_right stops it, so the next B press latches OUT again.
+        gp2handler.onPress("blockerPress", gp -> gp.b, () -> intakeBlockerState =
+                intakeBlockerState == IntakeBlockerStateList.STOP ? IntakeBlockerStateList.OUT : IntakeBlockerStateList.IN);
+        gp2handler.onRelease("blockerRelease", gp -> gp.b, () -> {
+            if (intakeBlockerState == IntakeBlockerStateList.IN) intakeBlockerState = IntakeBlockerStateList.OUT;
+        });
         gp2handler.onPress("launcherToggle", gp -> gp.y, () -> launcherState = !launcherState);
-
+        gp2handler.onPress("blockerStop", gp -> gp.dpad_right, () -> intakeBlockerState = IntakeBlockerStateList.STOP);
+        gp2handler.onPress("pollenPickerUp", gp -> gp.dpad_up, () -> pollenPickerState = PollenPickerStateList.UP);
+        gp2handler.onPress("pollenPickerDown", gp -> gp.dpad_down, () -> pollenPickerState = PollenPickerStateList.DOWN);
+        gp2handler.onPress("pollenPickerBlock", gp -> gp.dpad_left, () -> pollenPickerState = PollenPickerStateList.BLOCK);
 
         intakeMotor = new CustomMotorController(
                 hardwareMap,
@@ -74,15 +92,6 @@ public class MainDriveOpmode extends OpMode {
                 28.0,
                 Controller.pid(0,0,0)
         );
-        // Plain position servo: no analog feedback, so the PIDF gains are unused
-        blockerServo = new CustomServoController(
-                hardwareMap,
-                new String[]{"blocker"},
-                new boolean[]{false},
-                false,
-                new double[]{0, 0, 0, 0},
-                null
-        );
         launcherMotor = new CustomMotorController(
                 hardwareMap,
                 new String[]{"launcher"},
@@ -90,6 +99,29 @@ public class MainDriveOpmode extends OpMode {
                 true,
                 28.0,
                 launcherController()
+        );
+        // Open-loop power only: no encoder, so the PID gains are unused
+        blockerMotor = new CustomMotorController(
+                hardwareMap,
+                new String[]{"blocker"},
+                new boolean[]{false},
+                false,
+                28.0,
+                Controller.pid(0,0,0)
+        );
+        // tryGet so a missing/misnamed light doesn't stop the whole OpMode from initializing
+        ledIndicator0 = hardwareMap.tryGet(Servo.class, "ledIndicator0");
+        if (ledIndicator0 == null) {
+            telemetryC.addLine("WARNING: no servo named \"ledIndicator0\" in the robot config");
+        }
+        pollenPickerServo = new CustomServoController(
+                hardwareMap,
+                new String[]{"pollenPicker"},
+                new boolean[]{false},
+                false,
+                 new double[]{0.0,0.0,0.0,0.0},
+                "none"
+
         );
 
         telemetryC.addLine("Initialized");
@@ -125,6 +157,7 @@ public class MainDriveOpmode extends OpMode {
         telemetryC.addData("Launcher Ready", launcherMotor.atTargetRPM());
         telemetryC.addData("blocker", intakeBlockerState);
         telemetryC.addData("intake", intakeState);
+        telemetryC.addData("pollenPicker", pollenPickerState);
 
         telemetryC.update();
     }
@@ -137,6 +170,7 @@ public class MainDriveOpmode extends OpMode {
         follower.drivetrain.stop();
         intakeMotor.setPower(0);
         launcherMotor.setPower(0);
+        blockerMotor.setPower(0);
     }
 
     public void CheckLoop() {
@@ -149,14 +183,32 @@ public class MainDriveOpmode extends OpMode {
                 break;
             case STOP:
                 intakeMotor.setPower(0);
+                break;
         }
         switch (intakeBlockerState) {
-            // CustomServoController maps [-1, 1] onto the servo's [0, 1] range
+            // Raw motor power: +1 is full forward, -1 is full reverse
+            case IN:
+                blockerMotor.setPower(1);
+                setLedIndicator0(MDOConstants.inLedIndicator0);
+                break;
+            case OUT:
+                blockerMotor.setPower(-1);
+                setLedIndicator0(MDOConstants.outLedIndicator0);
+                break;
+            case STOP:
+                blockerMotor.setPower(0);
+                setLedIndicator0(MDOConstants.stopLedIndicator0);
+                break;
+        }
+        switch (pollenPickerState) {
             case UP:
-                blockerServo.setPosition(MDOConstants.BlockServoHigh);
+                pollenPickerServo.setPosition(MDOConstants.pollenPickerUp);
                 break;
             case DOWN:
-                blockerServo.setPosition(MDOConstants.BlockServoLow);
+                pollenPickerServo.setPosition(MDOConstants.pollenPickerDown);
+                break;
+            case BLOCK:
+                pollenPickerServo.setPosition(MDOConstants.pollenPickerBlock);
                 break;
         }
         if (launcherState) {
@@ -168,12 +220,18 @@ public class MainDriveOpmode extends OpMode {
         }
     }
 
+    private void setLedIndicator0(double color) {
+        if (ledIndicator0 != null) {
+            ledIndicator0.setPosition(color);
+        }
+    }
+
     /**
      * Flywheel velocity controller: feedforward on the target RPM does most of the work, P corrects
      * load changes, and a clamped I removes the last bit of steady-state error. No D, since it would
      * just amplify encoder velocity noise. Gains are suppliers, so dashboard edits apply live.
      */
-    private static Controller launcherController() {
+    public static Controller launcherController() {
         return Controller.proportionalFeedforward(() -> MDOConstants.LauncherKF)
                 .plus(Controller.proportional(() -> MDOConstants.LauncherKP))
                 .plus(Controller.integral(
